@@ -20,7 +20,7 @@
       % { Thin, Regular, Ultra }
       % { Regular }
     \clist_map_inline:Nn \c__fonttest_weights_clist
-      { \setmathfont { FiraMath-#1.otf } [ Path = ../release/fonts/, version = #1 ] }
+      { \setmathfont { FiraMath-#1.otf } [ Path = ../build/, version = #1 ] }
   }
   {
     \str_if_eq:VnT \l_fonttest_font_str { xits }

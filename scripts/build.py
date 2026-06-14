@@ -230,15 +230,10 @@ class Font:
         data = self._toml_parse(toml_path)
         glyph_info = data['MathGlyphInfo']
         variants = data['MathVariants']
-        for name in glyph_info:
-            for glyph, values in self._get_all_user_data(name).items():
-                if len(values) != self._masters_num:
-                    eprint(
-                        f'Warning: glyph "{glyph}" has incomplete '
-                        f'MathGlyphInfo ({name}: {values}).'
-                    )
-                    values = [values[0]] * self._masters_num
-                glyph_info[name][glyph] = values
+        # Italic correction and top accent attachment are stored as `math.ic` and `math.ta`
+        # anchors since the migration to the OpenType MATH plugin (`com.nagwa.MATHPlugin`).
+        glyph_info['ItalicCorrection'] = self._anchor_values('math.ic', italic=True)
+        glyph_info['TopAccent'] = self._anchor_values('math.ta', italic=False)
         for glyph, value in variants['HorizontalVariants'].items():
             variants['HorizontalVariants'][glyph] = {
                 var: self._advances(var, 'H', plus_1=True) for var in value
@@ -247,14 +242,14 @@ class Font:
             variants['VerticalVariants'][glyph] = {
                 var: self._advances(var, 'V', plus_1=True) for var in value
             }
-        for glyph, value in variants['HorizontalComponents'].items():
-            variants['HorizontalComponents'][glyph]['parts'] = [
-                part | self._variant_part(part['name'], 'H') for part in value['parts']
-            ]
-        for glyph, value in variants['VerticalComponents'].items():
-            variants['VerticalComponents'][glyph]['parts'] = [
-                part | self._variant_part(part['name'], 'V') for part in value['parts']
-            ]
+        for direction in ('Horizontal', 'Vertical'):
+            axis = direction[0]  # 'H' or 'V'
+            for glyph, value in variants[direction + 'Components'].items():
+                connectors = self._assembly_connectors(glyph, axis)
+                value['parts'] = [
+                    part | connectors[i] | {'fullAdvance': self._advances(part['name'], axis)}
+                    for i, part in enumerate(value['parts'])
+                ]
         return data
 
     @staticmethod
@@ -290,25 +285,54 @@ class Font:
         except ValueError:
             return [s]
 
-    def _get_all_user_data(self, name: str) -> dict[str, list]:
-        # Uncapitalize: 'TopAccent' -> 'topAccent', etc.
-        name = name[0].lower() + name[1:]
+    def _anchor_values(self, anchor_name: str, italic: bool) -> dict[str, list]:
+        '''Collect a math anchor's value across all master layers for every exported glyph.
+
+        - `math.ic` (italic correction): the value is the anchor `x` minus the advance width.
+        - `math.ta` (top accent attachment): the value is the anchor `x`.
+        '''
         mappings = {}
         for glyph in (g for g in self.font.glyphs if g.export):
-            if values := self._get_user_data(glyph, name):
-                mappings[glyph.name] = values
+            values = []
+            for layer in self._master_layers(glyph.layers):
+                anchor = next((a for a in layer.anchors if a.name == anchor_name), None)
+                if anchor is None:
+                    continue
+                x = round(anchor.position.x)
+                values.append(x - round(layer.width) if italic else x)
+            if not values:
+                continue
+            if len(values) != self._masters_num:
+                eprint(
+                    f'Warning: glyph "{glyph.name}" has incomplete '
+                    f'"{anchor_name}" anchors ({values}).'
+                )
+                values = [values[0]] * self._masters_num
+            mappings[glyph.name] = values
         return mappings
 
-    def _get_user_data(self, glyph: GSGlyph, name: str) -> list:
-        values = []
-        for layer in self._master_layers(glyph.layers):
-            # Assume there is only one `name` in layer.userData
-            try:
-                data = next(d for d in layer.userData if name in d)
-                values.append(data[name])
-            except StopIteration:
-                pass
-        return values
+    @staticmethod
+    def _layer_assembly(layer: GSLayer, key: str) -> list:
+        '''Return the glyph assembly (`hAssembly` or `vAssembly`) stored by the MATH plugin.'''
+        variants = layer.userData.get('com.nagwa.MATHPlugin.variants')
+        return variants.get(key) if variants else None
+
+    def _assembly_connectors(self, glyph: str, direction: str) -> list[dict[str, list]]:
+        '''Return per-part start/end connector lengths (one value per master) for a glyph
+        assembly. Each assembly part is stored as `[name, partFlags, start, end]`.
+        '''
+        key = 'hAssembly' if direction == 'H' else 'vAssembly'
+        assemblies = [
+            self._layer_assembly(layer, key)
+            for layer in self._master_layers(self.font.glyphs[glyph].layers)
+        ]
+        return [
+            {
+                'startConnector': [a[i][2] for a in assemblies],
+                'endConnector':   [a[i][3] for a in assemblies],
+            }
+            for i in range(len(assemblies[0]))
+        ]
 
     def _master_layers(self, layers) -> list[GSLayer]:
         return sorted(
@@ -324,14 +348,6 @@ class Font:
             result.append(abs(round(advance)))
         if plus_1:
             return [i + 1 for i in result]
-        return result
-
-    def _variant_part(self, glyph: str, direction: str) -> dict[str, list]:
-        result = {
-            name: self._get_user_data(self.font.glyphs[glyph], name)
-            for name in ['startConnector', 'endConnector']
-        }
-        result['fullAdvance'] = self._advances(glyph, direction)
         return result
 
     def _font_file_name(self, style: str) -> str:

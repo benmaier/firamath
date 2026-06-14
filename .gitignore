@@ -34,6 +34,7 @@ build/
 release/
 temp/
 venv/
+.venv/
 
 # Other
 .DS_Store

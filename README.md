@@ -102,13 +102,13 @@ See <https://superuser.com/q/1114697>.
 To build Fira Math, you may
 
 ```sh
-python -m pip install -U pip
-pip install -r requirements.txt
-patch $(python -c "import os, glyphsLib; print(os.path.join(glyphsLib.__path__[0], 'builder', 'axes.py'))") scripts/axes.py.diff
-python scripts/build.py
+uv venv
+uv pip install -r requirements.txt
+uv run python scripts/build.py     # all weights are written to build/
+uv run python test/test_math_table.py  # optional: sanity-check the MATH tables
 ```
 
-Note that Python 3.9+ is required. Since we are using [the dev version of glyphsLib](https://github.com/googlefonts/glyphsLib/pull/652), it's better to use a Python virtual environment.
+Note that Python 3.9+ is required. A virtual environment (e.g. via [uv](https://docs.astral.sh/uv/), as above, or `python -m venv`) is recommended.
 
 To edit the source files, [Glyphs 3](https://glyphsapp.com/) is required.
 

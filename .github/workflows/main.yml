@@ -15,6 +15,8 @@ jobs:
           pip install -r requirements.txt
       - name: Build fonts
         run: python scripts/build.py
+      - name: Validate MATH tables
+        run: python test/test_math_table.py
       - uses: actions/upload-artifact@v4
         with:
           name: firamath-otf
